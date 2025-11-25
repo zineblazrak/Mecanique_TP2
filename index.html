@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SimuGyro - TP Mécanique</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- React & ReactDOM -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  
+  <!-- Recharts -->
+  <script src="https://unpkg.com/recharts/umd/Recharts.js"></script>
+  
+  <!-- Babel for JSX -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    /* Custom styles for 3D preservation */
+    .preserve-3d {
+      transform-style: preserve-3d;
+    }
+    .perspective-1000 {
+      perspective: 1000px;
+    }
+    .backface-hidden {
+      backface-visibility: hidden;
+    }
+    
+    /* Animation for added mass */
+    @keyframes bounce-slow {
+      0%, 100% { transform: translateY(-5%); }
+      50% { transform: translateY(5%); }
+    }
+    .animate-bounce-slow {
+      animation: bounce-slow 2s infinite;
+    }
+  </style>
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://aistudiocdn.com/react@^19.2.0",
+    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
+    "react/": "https://aistudiocdn.com/react@^19.2.0/",
+    "lucide-react": "https://aistudiocdn.com/lucide-react@^0.554.0",
+    "recharts": "https://aistudiocdn.com/recharts@^3.5.0"
+  }
+}
+</script>
+<link rel="stylesheet" href="/index.css">
+</head>
+<body class="bg-slate-50 text-slate-900 antialiased">
+  <div id="root"></div>
+
+  <script type="text/babel" data-presets="react">
+    const { useState, useEffect, useRef, useCallback } = React;
+    const { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ScatterChart, Scatter } = Recharts;
+
+    // --- ICONS (SVG replacements for Lucide) ---
+    const IconPlay = () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>;
+    const IconPause = () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>;
+    const IconReset = () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 12" /><path d="M3 5v7h7" /></svg>;
+    const IconZap = () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>;
+    const IconRotateCw = () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 12" /><path d="M21 3v9h-9" /></svg>;
+    const IconBook = () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>;
+    const IconCalculator = () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="16" y1="14" x2="16" y2="18"/><path d="M16 10h.01"/><path d="M12 10h.01"/><path d="M8 10h.01"/><path d="M12 14h.01"/><path d="M8 14h.01"/><path d="M12 18h.01"/><path d="M8 18h.01"/></svg>;
+    const IconActivity = () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>;
+
+    // --- CONSTANTS ---
+    const G = 9.81;
+    const GYRO_DISK_MASS = 1.5;
+    const GYRO_DISK_RADIUS = 0.1;
+    const DRUM_RADIUS = 0.015;
+    const GYRO_INERTIA = 0.5 * GYRO_DISK_MASS * Math.pow(GYRO_DISK_RADIUS, 2);
+    const NUTATION_K = 1.41;
+    const MAX_HEIGHT = 1.0;
+
+    // --- ENUMS & HELPERS ---
+    const ExperimentMode = {
+      INERTIA: 'INERTIA',
+      PRECESSION: 'PRECESSION',
+      NUTATION: 'NUTATION',
+    };
+
+    // --- COMPONENTS ---
+
+    const Gyroscope3D = ({ mode, rotationAngle, precessionAngle, nutationAngle, stringLength = 0, hasMass = false }) => {
+      const diskGroupRotation = `rotateX(${rotationAngle}rad)`;
+      const framePrecession = `rotateY(${-precessionAngle}rad)`;
+      const rodTilt = `rotateZ(${nutationAngle}rad)`;
+
+      return (
+        <div className="w-full h-96 flex items-center justify-center bg-slate-100 rounded-xl overflow-hidden border border-slate-300 relative shadow-inner cursor-move select-none">
+          <div className="absolute inset-0 opacity-20 pointer-events-none" 
+               style={{ 
+                 backgroundImage: 'radial-gradient(circle, #000 1px, transparent 1px)', 
+                 backgroundSize: '30px 30px',
+                 transform: 'perspective(800px) rotateX(60deg) scale(2) translateY(50px)'
+               }}>
+          </div>
+
+          <div className="relative preserve-3d perspective-1000 w-full h-full flex items-center justify-center" 
+               style={{ transform: 'scale(0.85) translateY(20px)' }}>
+            
+            {/* Base */}
+            <div className="absolute flex flex-col items-center preserve-3d">
+                <div className="absolute bottom-[-160px] preserve-3d">
+                   <div className="absolute w-48 h-6 bg-slate-400 rounded-full shadow-xl transform translate-z-2"></div>
+                   <div className="absolute w-48 h-6 bg-slate-400 rounded-full shadow-xl transform rotate-60"></div>
+                   <div className="absolute w-48 h-6 bg-slate-400 rounded-full shadow-xl transform -rotate-60"></div>
+                   <div className="absolute w-12 h-12 bg-slate-500 rounded-full -top-3 -left-6 transform translate-z-4"></div>
+                </div>
+                
+                <div className="absolute bottom-[-160px] w-4 h-72 bg-gradient-to-r from-slate-300 via-white to-slate-400 rounded-t-lg origin-bottom border-x border-slate-400"></div>
+                
+                {/* Pivot Block */}
+                <div className="absolute bottom-[110px] w-14 h-20 bg-blue-800 rounded-md border border-blue-900 shadow-2xl flex items-center justify-center preserve-3d transition-transform duration-75"
+                     style={{ transform: framePrecession }}>
+                   
+                   <div className="absolute -top-1 w-16 h-4 bg-blue-900 rounded-sm"></div>
+                   <div className="w-2 h-2 bg-slate-300 rounded-full shadow-inner"></div>
+
+                   {/* Rotating Arm */}
+                   <div className="absolute preserve-3d flex items-center justify-center w-full h-full"
+                        style={{ transform: rodTilt }}>
+                      
+                      <div className="absolute w-[550px] h-3 bg-gradient-to-b from-gray-200 via-gray-300 to-gray-400 rounded-full shadow-lg border border-gray-400 transform -translate-y-1"></div>
+
+                      {/* Left: Counterweight */}
+                      <div className="absolute -left-40 preserve-3d transform -translate-y-1">
+                          <div className="relative preserve-3d w-20 h-20">
+                              <div className="absolute inset-0 bg-blue-700 rounded-full shadow-xl border border-blue-800 flex items-center justify-center transform rotateY(90deg) w-20 h-20">
+                                 <div className="absolute inset-0 bg-blue-600 rounded-md transform rotateY(-90deg) w-full h-full opacity-90"></div>
+                                 <div className="absolute top-0 left-0 w-20 h-20 bg-blue-700 rounded-full border-4 border-blue-800 transform translateZ(10px)"></div>
+                                 <div className="absolute top-0 left-0 w-20 h-20 bg-blue-800 rounded-full transform translateZ(-10px)"></div>
+                              </div>
+                              <div className="absolute -top-5 left-8 w-4 h-6 bg-black rounded-sm shadow-md"></div> 
+                              <div className="absolute -bottom-10 left-1/2 -translate-x-1/2 text-[10px] font-bold text-blue-900 whitespace-nowrap bg-white/70 px-1 rounded shadow-sm">
+                                 Contrepoids
+                              </div>
+                          </div>
+
+                          {hasMass && (
+                            <div className="absolute top-[-60px] left-2 w-8 h-12 bg-yellow-400 rounded-sm border border-yellow-600 shadow-lg animate-bounce-slow flex flex-col items-center justify-center z-10">
+                                <span className="text-[10px] font-bold text-yellow-900">m*</span>
+                                <div className="absolute -bottom-5 w-0.5 h-6 bg-slate-800"></div>
+                                <div className="absolute -bottom-5 w-2 h-2 rounded-full bg-slate-800"></div>
+                            </div>
+                          )}
+                      </div>
+
+                      {/* Right: Gyro Disk */}
+                      <div className="absolute left-32 preserve-3d transform -translate-y-1">
+                          
+                          <div className="preserve-3d" style={{ transform: diskGroupRotation }}>
+                              
+                              {/* Drum */}
+                              <div className="absolute left-[-30px] top-1/2 -translate-y-1/2 preserve-3d" style={{ transform: 'rotateY(90deg)' }}>
+                                  <div className="absolute -translate-x-1/2 -translate-y-1/2 w-10 h-10 bg-red-700 rounded-full border border-red-900 transform translateZ(-15px)"></div>
+                                  <div className="absolute -translate-x-1/2 -translate-y-1/2 w-10 h-30 bg-gradient-to-r from-red-600 to-red-800 transform rotateX(90deg) h-[30px] opacity-100 rounded-sm"></div>
+                                  <div className="absolute -translate-x-1/2 -translate-y-1/2 w-10 h-10 bg-red-600 rounded-full border border-red-800 transform translateZ(15px) flex items-center justify-center">
+                                    <div className="w-2 h-2 bg-black rounded-full"></div>
+                                  </div>
+                              </div>
+
+                              {/* Main Disk */}
+                              <div className="absolute left-[40px] top-1/2 -translate-y-1/2 preserve-3d" style={{ transform: 'rotateY(90deg)' }}>
+                                  {[-8, -4, 0, 4, 8].map((z) => (
+                                    <div key={z} 
+                                         className="absolute top-1/2 left-1/2 w-56 h-56 bg-slate-600 rounded-full border border-slate-700"
+                                         style={{ transform: `translate(-50%, -50%) translateZ(${z}px)` }}>
+                                    </div>
+                                  ))}
+                                  
+                                  <div className="absolute top-1/2 left-1/2 w-56 h-56 rounded-full border-8 border-slate-600 shadow-2xl overflow-hidden"
+                                       style={{ 
+                                         transform: `translate(-50%, -50%) translateZ(9px)`,
+                                         background: 'conic-gradient(from 0deg, #94a3b8 0deg 90deg, #64748b 90deg 180deg, #94a3b8 180deg 270deg, #64748b 270deg 360deg)'
+                                       }}>
+                                      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-12 h-12 bg-black rounded-full border-4 border-gray-400 shadow-lg"></div>
+                                      <div className="absolute top-0 left-1/2 w-[2px] h-full bg-slate-400 opacity-30 transform -translate-x-1/2"></div>
+                                      <div className="absolute top-1/2 left-0 w-full h-[2px] bg-slate-400 opacity-30 transform -translate-y-1/2"></div>
+                                  </div>
+                                  
+                                  <div className="absolute top-1/2 left-1/2 w-56 h-56 bg-slate-700 rounded-full"
+                                       style={{ transform: `translate(-50%, -50%) translateZ(-9px)` }}></div>
+                              </div>
+                          </div>
+
+                          <div className="absolute top-36 left-[40px] text-[12px] font-bold text-slate-800 bg-white/90 px-2 py-1 rounded shadow-md border border-slate-300 whitespace-nowrap transform -rotate-y-0 z-20">
+                              Disque Gyroscopique
+                          </div>
+                          <div className="absolute top-20 left-[-40px] text-[10px] font-bold text-white bg-red-600/90 px-2 py-1 rounded whitespace-nowrap shadow-sm">
+                              Tambour
+                          </div>
+
+                          {mode === ExperimentMode.INERTIA && (
+                              <div className="absolute top-0 left-[-30px] preserve-3d">
+                                  <div className="absolute top-[6px] left-[6px] w-[2px] bg-white origin-top shadow-sm"
+                                       style={{ 
+                                           height: `${80 + stringLength * 350}px`,
+                                           transform: `rotateX(${-rotationAngle}rad)` 
+                                        }}>
+                                      <div className="absolute bottom-0 left-1/2 -translate-x-1/2 translate-y-full w-8 h-10 bg-blue-600 border border-blue-800 rounded flex items-center justify-center shadow-md">
+                                          <span className="text-[10px] text-white font-bold">m</span>
+                                      </div>
+                                  </div>
+                              </div>
+                          )}
+                      </div>
+                   </div>
+                </div>
+            </div>
+          </div>
+        </div>
+      );
+    };
+
+    const Controls = ({ mode, params, setParams, onStart, onReset, onStop, onPerturb }) => {
+      const handleChange = (key, value) => {
+        setParams(prev => ({ ...prev, [key]: value }));
+      };
+
+      return (
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 space-y-6">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-bold text-slate-800">Panneau de Contrôle</h2>
+            <div className="flex space-x-2">
+               {!params.isRunning ? (
+                 <button onClick={onStart} className="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium transition-colors">
+                   <IconPlay /> Démarrer
+                 </button>
+               ) : (
+                 <button onClick={onStop} className="flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-medium transition-colors">
+                   <IconPause /> Pause
+                 </button>
+               )}
+               <button onClick={onReset} className="flex items-center gap-2 px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg font-medium transition-colors">
+                 <IconReset /> Reset
+               </button>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            {mode !== ExperimentMode.INERTIA && (
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">
+                  Vitesse de Rotation Initiale (RPM)
+                </label>
+                <div className="flex items-center gap-4">
+                  <input
+                    type="range"
+                    min="0"
+                    max="2000"
+                    step="50"
+                    value={(params.omegaR * 60) / (2 * Math.PI)}
+                    onChange={(e) => handleChange('omegaR', (parseInt(e.target.value) * 2 * Math.PI) / 60)}
+                    disabled={params.isRunning}
+                    className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                  />
+                  <span className="w-16 text-right font-mono text-sm">
+                    {Math.round((params.omegaR * 60) / (2 * Math.PI))}
+                  </span>
+                </div>
+                 <p className="text-xs text-slate-500 mt-1">Réduisez la vitesse pour observer l'impact sur la période.</p>
+              </div>
+            )}
+
+            {mode === ExperimentMode.INERTIA && (
+              <>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">
+                    Masse suspendue m (g)
+                  </label>
+                  <div className="flex items-center gap-4">
+                    <input
+                      type="range"
+                      min="10"
+                      max="200"
+                      step="10"
+                      value={params.massM * 1000}
+                      onChange={(e) => handleChange('massM', parseFloat(e.target.value) / 1000)}
+                      disabled={params.isRunning}
+                      className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                    />
+                    <span className="w-16 text-right font-mono text-sm">
+                      {Math.round(params.massM * 1000)}g
+                    </span>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">
+                    Hauteur de chute h (cm)
+                  </label>
+                  <div className="flex items-center gap-4">
+                    <input
+                      type="range"
+                      min="10"
+                      max="100"
+                      step="5"
+                      value={params.heightH * 100}
+                      onChange={(e) => handleChange('heightH', parseFloat(e.target.value) / 100)}
+                      disabled={params.isRunning}
+                      className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                    />
+                    <span className="w-16 text-right font-mono text-sm">
+                      {Math.round(params.heightH * 100)}cm
+                    </span>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {mode === ExperimentMode.PRECESSION && (
+              <>
+                 <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">
+                    Contrepoids m* (g)
+                  </label>
+                  <div className="flex items-center gap-4">
+                    <select 
+                      className="w-full p-2 border border-slate-300 rounded-md text-sm"
+                      value={params.massStar * 1000}
+                      onChange={(e) => handleChange('massStar', parseFloat(e.target.value) / 1000)}
+                      disabled={params.isRunning}
+                    >
+                      <option value="30">30g</option>
+                      <option value="60">60g</option>
+                      <option value="90">90g</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                   <label className="block text-sm font-medium text-slate-700 mb-1">
+                    Distance r* (cm)
+                  </label>
+                   <div className="flex items-center gap-4">
+                    <input
+                      type="range"
+                      min="10"
+                      max="30"
+                      step="1"
+                      value={params.distStar * 100}
+                      onChange={(e) => handleChange('distStar', parseFloat(e.target.value) / 100)}
+                      disabled={params.isRunning}
+                      className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                    />
+                    <span className="w-16 text-right font-mono text-sm">
+                      {Math.round(params.distStar * 100)}cm
+                    </span>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {mode === ExperimentMode.NUTATION && (
+                <div className="pt-2">
+                    <button 
+                      onClick={onPerturb}
+                      disabled={!params.isRunning}
+                      className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-purple-600 hover:bg-purple-700 disabled:bg-purple-300 text-white rounded-lg font-bold transition-all transform active:scale-95 shadow-md"
+                    >
+                      <IconZap />
+                      Appliquer une Impulsion (Choc)
+                    </button>
+                    <p className="text-xs text-slate-500 mt-2 text-center">Cliquez pour perturber le gyroscope et observer la nutation.</p>
+                </div>
+            )}
+          </div>
+
+          <div className="pt-4 border-t border-slate-100 grid grid-cols-2 gap-4 text-sm">
+            <div className="bg-slate-50 p-3 rounded">
+              <div className="text-slate-500 text-xs uppercase tracking-wider">Temps Écoulé</div>
+              <div className="font-mono text-xl text-blue-600 font-bold">{params.time.toFixed(2)} s</div>
+            </div>
+            {mode !== ExperimentMode.INERTIA && (
+            <div className="bg-slate-50 p-3 rounded">
+               <div className="text-slate-500 text-xs uppercase tracking-wider">Vitesse Angulaire</div>
+               <div className="font-mono text-xl text-slate-700 font-bold">{(params.omegaR).toFixed(1)} rad/s</div>
+            </div>
+            )}
+          </div>
+        </div>
+      );
+    };
+
+    const Charts = ({ mode, results1, results2, results3 }) => {
+      if (mode === ExperimentMode.INERTIA) {
+        return (
+          <div className="h-64 w-full">
+            <h3 className="text-sm font-bold text-center mb-2 text-slate-600">t² = f(h)</h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={results1}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="h" type="number" name="Hauteur (m)" unit="m" domain={[0, 'auto']} />
+                <YAxis dataKey="tSquared" name="t² (s²)" unit="s²" />
+                <Tooltip cursor={{ strokeDasharray: '3 3' }} formatter={(value) => value.toFixed(3)} />
+                <Legend />
+                <Line type="monotone" dataKey="tSquared" stroke="#2563eb" strokeWidth={2} dot={{ r: 4 }} name="Mesures" />
+              </LineChart>
+            </ResponsiveContainer>
+            <p className="text-xs text-center mt-2 text-slate-500">La pente permet de déduire le moment d'inertie Ip.</p>
+          </div>
+        );
+      }
+
+      if (mode === ExperimentMode.PRECESSION) {
+        const data30g = results2.filter(r => Math.abs(r.massStar - 0.03) < 0.001);
+        const data60g = results2.filter(r => Math.abs(r.massStar - 0.06) < 0.001);
+
+        return (
+          <div className="h-64 w-full">
+             <h3 className="text-sm font-bold text-center mb-2 text-slate-600">1/Tr = f(Tp)</h3>
+             <ResponsiveContainer width="100%" height="100%">
+              <ScatterChart>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis type="number" dataKey="periodP" name="Tp" unit="s" label={{ value: 'Tp (s)', position: 'bottom', offset: 0 }} />
+                <YAxis type="number" dataKey="invPeriodR" name="1/Tr" unit="Hz" label={{ value: '1/Tr (Hz)', angle: -90, position: 'insideLeft' }} />
+                <Tooltip cursor={{ strokeDasharray: '3 3' }} />
+                <Legend />
+                <Scatter name="m* = 30g" data={data30g} fill="#2563eb" line shape="circle" />
+                <Scatter name="m* = 60g" data={data60g} fill="#dc2626" line shape="triangle" />
+              </ScatterChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }
+
+      if (mode === ExperimentMode.NUTATION) {
+         return (
+          <div className="h-64 w-full">
+            <h3 className="text-sm font-bold text-center mb-2 text-slate-600">Tn = f(Tr)</h3>
+            <ResponsiveContainer width="100%" height="100%">
+              <ScatterChart>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis type="number" dataKey="periodR" name="Tr" unit="s" />
+                <YAxis type="number" dataKey="periodN" name="Tn" unit="s" />
+                <Tooltip cursor={{ strokeDasharray: '3 3' }} />
+                <Legend />
+                <Scatter name="Nutation" data={results3} fill="#7c3aed" line />
+              </ScatterChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }
+
+      return null;
+    };
+
+    // --- MAIN APP COMPONENT ---
+
+    const App = () => {
+      const [activeTab, setActiveTab] = useState(ExperimentMode.INERTIA);
+      const [showTheory, setShowTheory] = useState(false);
+      
+      const [params, setParams] = useState({
+        massM: 0.05,
+        heightH: 0.5,
+        massStar: 0.03,
+        distStar: 0.27,
+        omegaR: 100,
+        isRunning: false,
+        time: 0,
+      });
+
+      const animState = useRef({
+        rotationAngle: 0,
+        precessionAngle: 0,
+        nutationAngle: 0,
+        nutationAmplitude: 0,
+        velocity: 0,
+        heightDropped: 0,
+        lastTime: 0,
+      });
+
+      const [results1, setResults1] = useState([]);
+      const [results2, setResults2] = useState([]);
+      const [results3, setResults3] = useState([]);
+
+      const [displayAngles, setDisplayAngles] = useState({
+        rot: 0, pre: 0, nut: 0, drop: 0
+      });
+
+      const requestRef = useRef();
+
+      const resetSimulation = useCallback(() => {
+        setParams(p => ({ ...p, isRunning: false, time: 0 }));
+        animState.current = {
+          rotationAngle: 0,
+          precessionAngle: 0,
+          nutationAngle: 0,
+          nutationAmplitude: 0,
+          velocity: 0,
+          heightDropped: 0,
+          lastTime: 0
+        };
+        setDisplayAngles({ rot: 0, pre: 0, nut: 0, drop: 0 });
+      }, []);
+
+      const stopSimulation = () => {
+        setParams(p => ({ ...p, isRunning: false }));
+        if (requestRef.current) cancelAnimationFrame(requestRef.current);
+      };
+
+      const startSimulation = () => {
+        setParams(p => ({ ...p, isRunning: true }));
+        animState.current.lastTime = performance.now();
+      };
+
+      const triggerNutationImpulse = () => {
+        animState.current.nutationAmplitude = 0.15;
+      };
+
+      const recordDataPoint = useCallback(() => {
+        if (activeTab === ExperimentMode.INERTIA) {
+        } else if (activeTab === ExperimentMode.PRECESSION) {
+          const Tr = (2 * Math.PI) / params.omegaR;
+          const Tp = (4 * Math.PI * Math.PI * GYRO_INERTIA) / (params.massStar * G * params.distStar * Tr);
+          setResults2(prev => [...prev, {
+            massStar: params.massStar,
+            omegaR: params.omegaR,
+            periodR: Tr,
+            periodP: Tp,
+            invPeriodR: 1/Tr
+          }]);
+        } else if (activeTab === ExperimentMode.NUTATION) {
+          const Tr = (2 * Math.PI) / params.omegaR;
+          const Tn = Tr / NUTATION_K;
+          setResults3(prev => [...prev, {
+            omegaR: params.omegaR,
+            periodR: Tr,
+            periodN: Tn
+          }]);
+        }
+      }, [activeTab, params]);
+
+      const animate = useCallback((time) => {
+        if (!params.isRunning) return;
+
+        const dt = (time - animState.current.lastTime) / 1000;
+        animState.current.lastTime = time;
+        const safeDt = Math.min(dt, 0.1);
+
+        setParams(prev => ({ ...prev, time: prev.time + safeDt }));
+
+        if (activeTab === ExperimentMode.INERTIA) {
+          const num = params.massM * G * Math.pow(DRUM_RADIUS, 2);
+          const den = GYRO_INERTIA + params.massM * Math.pow(DRUM_RADIUS, 2);
+          const acceleration = num / den;
+
+          animState.current.velocity += acceleration * safeDt;
+          animState.current.heightDropped += animState.current.velocity * safeDt;
+          
+          const omega = animState.current.velocity / DRUM_RADIUS;
+          animState.current.rotationAngle += omega * safeDt;
+
+          if (animState.current.heightDropped >= params.heightH) {
+            stopSimulation();
+            animState.current.heightDropped = params.heightH;
+            setResults1(prev => [
+                ...prev, 
+                { h: params.heightH, t: params.time, tSquared: params.time * params.time }
+            ]);
+          }
+        } 
+        else if (activeTab === ExperimentMode.PRECESSION) {
+           if (params.omegaR > 0) {
+               const omegaP = (params.massStar * G * params.distStar) / (GYRO_INERTIA * params.omegaR);
+               animState.current.precessionAngle += omegaP * safeDt;
+               animState.current.rotationAngle += params.omegaR * safeDt;
+           }
+        }
+        else if (activeTab === ExperimentMode.NUTATION) {
+            const omegaN = NUTATION_K * params.omegaR;
+            animState.current.rotationAngle += params.omegaR * safeDt;
+            animState.current.nutationAngle = animState.current.nutationAmplitude * Math.sin(omegaN * params.time); 
+        }
+
+        setDisplayAngles({
+            rot: animState.current.rotationAngle,
+            pre: animState.current.precessionAngle,
+            nut: animState.current.nutationAngle,
+            drop: activeTab === ExperimentMode.INERTIA ? animState.current.heightDropped / MAX_HEIGHT : 0
+        });
+
+        requestRef.current = requestAnimationFrame(animate);
+      }, [params.isRunning, params.massM, params.heightH, params.massStar, params.distStar, params.omegaR, activeTab]);
+
+      useEffect(() => {
+        if (params.isRunning) {
+          requestRef.current = requestAnimationFrame(animate);
+        }
+        return () => {
+          if (requestRef.current) cancelAnimationFrame(requestRef.current);
+        };
+      }, [params.isRunning, animate]);
+
+      const switchTab = (mode) => {
+        stopSimulation();
+        resetSimulation();
+        setActiveTab(mode);
+      };
+
+      return (
+        <div className="min-h-screen flex flex-col font-sans text-slate-900 bg-slate-50">
+          <header className="bg-white border-b border-slate-200 sticky top-0 z-50">
+            <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="bg-blue-600 p-2 rounded-lg text-white">
+                  <IconRotateCw />
+                </div>
+                <div>
+                  <h1 className="text-xl font-bold text-slate-800 tracking-tight">TP Mécanique du Solide</h1>
+                  <p className="text-xs text-slate-500 font-medium">Simulation Gyroscope 3 Axes</p>
+                </div>
+              </div>
+              <button 
+                onClick={() => setShowTheory(!showTheory)}
+                className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded transition-colors"
+              >
+                <IconBook /> {showTheory ? 'Masquer Théorie' : 'Voir Théorie'}
+              </button>
+            </div>
+          </header>
+
+          <main className="flex-1 max-w-7xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 w-full">
+            <div className="lg:col-span-3 space-y-6">
+              <nav className="flex flex-col space-y-2 bg-white p-2 rounded-xl border border-slate-200 shadow-sm">
+                 <button 
+                   onClick={() => switchTab(ExperimentMode.INERTIA)}
+                   className={`text-left px-4 py-3 rounded-lg text-sm font-medium transition-all ${activeTab === ExperimentMode.INERTIA ? 'bg-blue-50 text-blue-700 border border-blue-100 shadow-sm' : 'text-slate-600 hover:bg-slate-50'}`}
+                 >
+                   Exp 1: Moment d'Inertie
+                 </button>
+                 <button 
+                   onClick={() => switchTab(ExperimentMode.PRECESSION)}
+                   className={`text-left px-4 py-3 rounded-lg text-sm font-medium transition-all ${activeTab === ExperimentMode.PRECESSION ? 'bg-blue-50 text-blue-700 border border-blue-100 shadow-sm' : 'text-slate-600 hover:bg-slate-50'}`}
+                 >
+                   Exp 2: Précession
+                 </button>
+                 <button 
+                   onClick={() => switchTab(ExperimentMode.NUTATION)}
+                   className={`text-left px-4 py-3 rounded-lg text-sm font-medium transition-all ${activeTab === ExperimentMode.NUTATION ? 'bg-blue-50 text-blue-700 border border-blue-100 shadow-sm' : 'text-slate-600 hover:bg-slate-50'}`}
+                 >
+                   Exp 3: Nutation
+                 </button>
+              </nav>
+
+              <Controls 
+                 mode={activeTab} 
+                 params={params} 
+                 setParams={setParams} 
+                 onStart={startSimulation}
+                 onStop={stopSimulation}
+                 onReset={resetSimulation}
+                 onPerturb={triggerNutationImpulse}
+              />
+
+              <div className="bg-blue-50 border border-blue-100 p-4 rounded-xl text-sm text-blue-800">
+                <h4 className="font-bold flex items-center gap-2 mb-2"><IconActivity /> Instructions</h4>
+                {activeTab === ExperimentMode.INERTIA && (
+                    <p>Ajustez la masse suspendue et la hauteur de chute. Observez l'accélération du disque. Le temps de chute calcule le moment d'inertie.</p>
+                )}
+                {activeTab === ExperimentMode.PRECESSION && (
+                    <p>
+                      1. Lancez la rotation rapide.<br/>
+                      2. Ajoutez la masse m*.<br/>
+                      3. <strong>Faites varier la vitesse de rotation (décroissante)</strong> pour tracer la courbe 1/Tr.
+                    </p>
+                )}
+                {activeTab === ExperimentMode.NUTATION && (
+                    <p>Lancez la rotation, puis <strong>cliquez sur "Impulsion"</strong> pour appliquer une force et observer les oscillations de nutation.</p>
+                )}
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 flex flex-col space-y-6">
+               <div className="bg-white rounded-2xl shadow-lg border border-slate-200 overflow-hidden relative">
+                  <Gyroscope3D 
+                     mode={activeTab}
+                     rotationAngle={displayAngles.rot}
+                     precessionAngle={displayAngles.pre}
+                     nutationAngle={displayAngles.nut}
+                     stringLength={displayAngles.drop}
+                     hasMass={activeTab === ExperimentMode.PRECESSION}
+                  />
+               </div>
+
+               {showTheory && (
+                 <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                    <h3 className="text-lg font-bold text-slate-800 mb-4">Rappel Théorique</h3>
+                    {activeTab === ExperimentMode.INERTIA && (
+                      <div className="space-y-3">
+                        <p className="font-semibold text-blue-700">Loi fondamentale :</p>
+                        <div className="bg-slate-50 p-3 rounded font-mono text-sm text-center">
+                          t<sup>2</sup> = [ (2·Ip + 2·m·r<sup>2</sup>) / (m·g·r<sup>2</sup>) ] · h
+                        </div>
+                        <p className="text-sm text-slate-600">
+                          En traçant la courbe <strong>t<sup>2</sup> = f(h)</strong>, on obtient une droite dont la pente permet de calculer expérimentalement le moment d'inertie <strong>Ip</strong> du disque.
+                        </p>
+                      </div>
+                    )}
+                    {activeTab === ExperimentMode.PRECESSION && (
+                      <div className="space-y-3">
+                        <p className="font-semibold text-blue-700">Précession :</p>
+                        <p className="text-sm text-slate-600">
+                          La vitesse angulaire de précession (&Omega;p) dépend du couple appliqué par la masse m* :
+                        </p>
+                        <div className="bg-slate-50 p-3 rounded font-mono text-sm text-center">
+                          &Omega;p = (m* · g · r*) / (Ip · &omega;R)
+                        </div>
+                        <p className="text-sm text-slate-600">
+                          Relation des périodes : <strong>Tp · Tr = constante</strong>. Plus le disque tourne vite (Tr petit), plus la précession est lente (Tp grand).
+                        </p>
+                      </div>
+                    )}
+                    {activeTab === ExperimentMode.NUTATION && (
+                      <div className="space-y-3">
+                         <p className="font-semibold text-blue-700">Nutation :</p>
+                         <p className="text-sm text-slate-600">
+                           Fréquence de nutation (&Omega;n) :
+                         </p>
+                         <div className="bg-slate-50 p-3 rounded font-mono text-sm text-center">
+                           &Omega;n &approx; k · &omega;R
+                         </div>
+                         <p className="text-sm text-slate-600">
+                           Le facteur <strong>k</strong> dépend du rapport entre le moment d'inertie axial (Ip) et transverse. Pour un disque plat, k &approx; 2.
+                         </p>
+                      </div>
+                    )}
+                 </div>
+               )}
+            </div>
+
+            <div className="lg:col-span-4 space-y-6">
+              <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-200 h-full flex flex-col">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+                    <IconCalculator /> Résultats
+                  </h2>
+                  {activeTab !== ExperimentMode.INERTIA && (
+                    <button 
+                      onClick={recordDataPoint}
+                      disabled={!params.isRunning}
+                      className="text-xs bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      Enregistrer Point
+                    </button>
+                  )}
+                </div>
+
+                <div className="overflow-y-auto max-h-48 mb-6 border rounded-lg">
+                  <table className="w-full text-sm text-left text-slate-600">
+                    <thead className="text-xs text-slate-700 uppercase bg-slate-50 sticky top-0">
+                      <tr>
+                        {activeTab === ExperimentMode.INERTIA && (
+                          <>
+                            <th className="px-4 py-2">h (m)</th>
+                            <th className="px-4 py-2">t (s)</th>
+                            <th className="px-4 py-2">t<sup>2</sup> (s<sup>2</sup>)</th>
+                          </>
+                        )}
+                        {activeTab === ExperimentMode.PRECESSION && (
+                          <>
+                            <th className="px-4 py-2">m* (kg)</th>
+                            <th className="px-4 py-2">Tr (s)</th>
+                            <th className="px-4 py-2">Tp (s)</th>
+                          </>
+                        )}
+                        {activeTab === ExperimentMode.NUTATION && (
+                          <>
+                            <th className="px-4 py-2">&omega; (rad/s)</th>
+                            <th className="px-4 py-2">Tr (s)</th>
+                            <th className="px-4 py-2">Tn (s)</th>
+                          </>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody>
+                       {activeTab === ExperimentMode.INERTIA && results1.map((r, i) => (
+                          <tr key={i} className="border-b hover:bg-slate-50">
+                            <td className="px-4 py-2">{r.h.toFixed(2)}</td>
+                            <td className="px-4 py-2">{r.t.toFixed(3)}</td>
+                            <td className="px-4 py-2">{r.tSquared.toFixed(3)}</td>
+                          </tr>
+                       ))}
+                       {activeTab === ExperimentMode.PRECESSION && results2.map((r, i) => (
+                          <tr key={i} className="border-b hover:bg-slate-50">
+                            <td className="px-4 py-2">{r.massStar.toFixed(3)}</td>
+                            <td className="px-4 py-2">{r.periodR.toFixed(3)}</td>
+                            <td className="px-4 py-2">{r.periodP.toFixed(2)}</td>
+                          </tr>
+                       ))}
+                       {activeTab === ExperimentMode.NUTATION && results3.map((r, i) => (
+                          <tr key={i} className="border-b hover:bg-slate-50">
+                            <td className="px-4 py-2">{r.omegaR.toFixed(0)}</td>
+                            <td className="px-4 py-2">{r.periodR.toFixed(3)}</td>
+                            <td className="px-4 py-2">{r.periodN.toFixed(3)}</td>
+                          </tr>
+                       ))}
+                    </tbody>
+                  </table>
+                  {((activeTab === ExperimentMode.INERTIA && results1.length === 0) ||
+                    (activeTab === ExperimentMode.PRECESSION && results2.length === 0) ||
+                    (activeTab === ExperimentMode.NUTATION && results3.length === 0)) && (
+                      <div className="p-4 text-center text-slate-400 italic text-xs">Aucune donnée enregistrée</div>
+                    )}
+                </div>
+
+                <div className="flex-1 min-h-[200px] border-t border-slate-100 pt-4">
+                   <Charts 
+                     mode={activeTab} 
+                     results1={results1} 
+                     results2={results2} 
+                     results3={results3} 
+                   />
+                </div>
+                
+                 <div className="mt-2 flex justify-end">
+                   <button 
+                      onClick={() => {
+                        setResults1([]); setResults2([]); setResults3([]);
+                      }}
+                      className="text-xs text-red-500 hover:text-red-700 underline"
+                   >
+                     Effacer les données
+                   </button>
+                 </div>
+              </div>
+            </div>
+
+          </main>
+        </div>
+      );
+    };
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+<script type="module" src="/index.tsx"></script>
+</body>
+</html>
